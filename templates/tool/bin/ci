@@ -106,7 +106,8 @@ affected_packages() {
   base="$(git merge-base "${1:-origin/main}" HEAD 2>/dev/null)" || { echo ./...; return; }
   changed="$(git diff --name-only --no-renames "$base" HEAD --)"
   [ -n "$changed" ] || return 0
-  if printf '%s\n' "$changed" | grep -Eq '^(go\.mod|go\.sum|go\.work|bin/|\.github/|\.golangci)'; then
+  # Shared setup at any depth (a nested template's bin/ci or .github too).
+  if printf '%s\n' "$changed" | grep -Eq '(^|/)(go\.mod|go\.sum|go\.work|bin/|ci/|\.github/|\.golangci|Dockerfile|Makefile)'; then
     echo ./...
     return
   fi
