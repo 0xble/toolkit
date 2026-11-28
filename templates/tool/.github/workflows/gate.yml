@@ -15,6 +15,29 @@ jobs:
   gate:
     uses: 0xble/toolkit/.github/workflows/tool-gate.yml@v0.1.1
 
+  # Ordinary drafts: only the packages a change can affect (bin/ci quick).
+  # Feedback only; qualification still needs the full reusable gate.
+  quick:
+    if: >-
+      ${{ github.event_name == 'pull_request' && github.event.pull_request.draft &&
+      !(github.event.pull_request.user.login == 'mergify[bot]' &&
+      startsWith(github.event.pull_request.head.ref, 'mergify/merge-queue/')) }}
+    runs-on: ubuntu-slim
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          persist-credentials: false
+          fetch-depth: 0
+      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+        with:
+          go-version-file: go.mod
+      - name: Run bin/ci quick against the PR base
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+        run: bin/ci quick "$BASE_SHA"
+
   # The required check. A called workflow's jobs are reported as
   # "gate / ...", so this job carries the plain `qualification` name.
   qualification:

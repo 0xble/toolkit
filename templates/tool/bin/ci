@@ -3,6 +3,10 @@
 # templates/tool. Profiles:
 #   preflight  quick local feedback: format, modules, vet, build, short tests,
 #              lint when golangci-lint is installed
+#   quick      PR feedback: vet and build, then tests only for packages a
+#              change can affect (changed packages and every package whose
+#              test binary links one). go.mod, go.sum, bin/ and CI changes
+#              test everything. Not a merge gate: gate still runs in full.
 #   gate       exact-SHA merge requirement: ./bin/check (the rendered fleet
 #              policy), race tests and golangci-lint
 #   nightly    gate plus repeated race runs and govulncheck
@@ -11,6 +15,7 @@
 # install them.
 #
 # Usage: bin/ci preflight|gate|nightly [expected-sha]
+#        bin/ci quick [base-ref]   (default origin/main)
 # An expected SHA (argument or CI_EXPECTED_SHA) is asserted, with a clean
 # tracked tree, before and after the lanes. A local gate or nightly run with
 # an expected SHA also writes an optional readiness receipt under
@@ -94,6 +99,53 @@ lane_test() {
   go test -race -count=1 ./...
 }
 
+# Print the packages whose tests a change since the merge base can affect, or
+# ./... when shared setup changed or there is no merge base.
+affected_packages() {
+  local base changed dirs pkgs
+  base="$(git merge-base "${1:-origin/main}" HEAD 2>/dev/null)" || { echo ./...; return; }
+  changed="$(git diff --name-only --no-renames "$base" HEAD --)"
+  [ -n "$changed" ] || return 0
+  # Shared setup at any depth (a nested template's bin/ci or .github too).
+  if printf '%s\n' "$changed" | grep -Eq '(^|/)(go\.mod|go\.sum|go\.work|bin/|ci/|\.github/|\.golangci|Dockerfile|Makefile)'; then
+    echo ./...
+    return
+  fi
+  # Each changed file belongs to the package in its nearest directory with Go
+  # files, so embedded assets and testdata count for their package.
+  dirs="$(printf '%s\n' "$changed" | while IFS= read -r file; do
+    dir="$(dirname "$file")"
+    while [ "$dir" != . ] && ! ls "$dir"/*.go >/dev/null 2>&1; do dir="$(dirname "$dir")"; done
+    ls "$dir"/*.go >/dev/null 2>&1 && printf './%s\n' "$dir"
+  done | sort -u)"
+  [ -n "$dirs" ] || return 0
+  # shellcheck disable=SC2086 # one package directory per word
+  pkgs="$(go list $dirs 2>/dev/null | tr '\n' ' ')" || { echo ./...; return; }
+  # A test binary p.test links its package, its test imports and all of their
+  # dependencies, so it is affected when any of them changed.
+  go list -test -f '{{.ImportPath}}|{{join .Deps ","}}' ./... | awk -F'|' -v changed="$pkgs" '
+    BEGIN { n = split(changed, list, " "); for (i = 1; i <= n; i++) hit[list[i]] = 1 }
+    $1 ~ /\.test$/ {
+      pkg = substr($1, 1, length($1) - 5)
+      found = (pkg in hit)
+      m = split($2, deps, ",")
+      for (i = 1; i <= m && !found; i++) { dep = deps[i]; sub(/ \[.*$/, "", dep); if (dep in hit) found = 1 }
+      if (found) print pkg
+    }' | sort -u
+}
+
+lane_test_affected() {
+  local pkgs
+  pkgs="$(affected_packages "$1")"
+  if [ -z "$pkgs" ]; then
+    log "lane test (affected): no affected packages"
+    return 0
+  fi
+  log "lane test (affected): $(printf '%s\n' "$pkgs" | wc -l | tr -d ' ') packages"
+  # shellcheck disable=SC2086 # one package per word
+  go test -race -count=1 $pkgs
+}
+
 lane_lint() {
   log "lane lint"
   golangci-lint run ./...
@@ -122,6 +174,10 @@ case "$profile" in
     fi
     lane_test_short
     ;;
+  quick)
+    lane_vet
+    lane_test_affected "${2:-origin/main}"
+    ;;
   gate)
     assert_candidate
     lane_mod
@@ -143,7 +199,7 @@ case "$profile" in
     write_local_receipt
     ;;
   *)
-    echo "usage: bin/ci preflight|gate|nightly [expected-sha]" >&2
+    echo "usage: bin/ci preflight|gate|nightly [expected-sha] | quick [base-ref]" >&2
     exit 2
     ;;
 esac
