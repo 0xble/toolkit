@@ -44,6 +44,19 @@ on:
           an override that requires a newer Go toolchain.
         type: string
         default: v1.7.0
+      go-private-modules:
+        description: >-
+          GOPRIVATE pattern of private Go modules the tool imports, for example
+          `github.com/owner/module`. Runner mode only. They are fetched over
+          SSH with the go-private-ssh-key secret, a read-only deploy key.
+        type: string
+        default: ""
+    secrets:
+      go-private-ssh-key:
+        description: >-
+          Private half of a read-only deploy key for the go-private-modules
+          repository. Required when go-private-modules is set.
+        required: false
 
 permissions:
   actions: read
@@ -211,6 +224,37 @@ jobs:
             go install "golang.org/x/vuln/cmd/govulncheck@$VULN_VERSION"
           echo "$bin" >>"$GITHUB_PATH"
 
+      - name: Configure private Go modules
+        if: ${{ inputs.ci-image-dir == '' && inputs.go-private-modules != '' }}
+        env:
+          GO_PRIVATE: ${{ inputs.go-private-modules }}
+          SSH_KEY: ${{ secrets.go-private-ssh-key }}
+        run: |
+          set -euo pipefail
+          # Not line-based: a multi-line value must not inject into GITHUB_ENV.
+          [[ "$GO_PRIVATE" =~ ^[A-Za-z0-9._/*,-]+$ ]] ||
+            { echo "go-private-modules must be a GOPRIVATE pattern" >&2; exit 1; }
+          [ -n "$SSH_KEY" ] ||
+            { echo "go-private-modules is set but the go-private-ssh-key secret is empty" >&2; exit 1; }
+          dir="$RUNNER_TEMP/go-private-ssh"
+          install -d -m 700 "$dir"
+          (umask 077 && printf '%s\n' "$SSH_KEY" >"$dir/key")
+          # Pinned from https://api.github.com/meta, so no host key is trusted on first use.
+          printf '%s\n' 'github.com ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIOMqqnkVzrm0SdG6UOoqKLsabgH5C9okWi0dh2l9GKJl' >"$dir/known_hosts"
+          {
+            echo "GOPRIVATE=$GO_PRIVATE"
+            echo "GIT_SSH_COMMAND=ssh -i $dir/key -o IdentitiesOnly=yes -o UserKnownHostsFile=$dir/known_hosts -o StrictHostKeyChecking=yes"
+            echo "GIT_CONFIG_COUNT=1"
+            echo "GIT_CONFIG_KEY_0=url.ssh://git@github.com/.insteadOf"
+            echo "GIT_CONFIG_VALUE_0=https://github.com/"
+          } >>"$GITHUB_ENV"
+
+      - name: Refuse private Go modules in image mode
+        if: ${{ inputs.ci-image-dir != '' && inputs.go-private-modules != '' }}
+        run: |
+          echo "go-private-modules is supported in runner mode only" >&2
+          exit 1
+
       - name: Install APT packages
         if: ${{ inputs.ci-image-dir == '' && inputs.apt-packages != '' }}
         env:
@@ -228,6 +272,10 @@ jobs:
           CI: "true"
           CI_EXPECTED_SHA: ${{ steps.candidate.outputs.sha }}
         run: ./bin/ci nightly "$CI_EXPECTED_SHA"
+
+      - name: Remove the private-module deploy key
+        if: ${{ always() && inputs.ci-image-dir == '' && inputs.go-private-modules != '' }}
+        run: rm -rf -- "$RUNNER_TEMP/go-private-ssh"
 
       # Image mode. A schedule runs the default branch, so its own directory
       # is reviewed. A dispatch needs write access to the repository.

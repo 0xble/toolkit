@@ -5,6 +5,10 @@ Released versions are described in their
 
 ## Next release
 
+- Add a `go-private-modules` input and `go-private-ssh-key` secret to both
+  reusable workflows, so a tool can import a private Go module. The key is a
+  read-only deploy key, written under `RUNNER_TEMP` with GitHub's pinned host
+  key; image mode refuses the input.
 - Add a fail-open nightly guard for scheduled tool workflows. It skips the
   expensive lane only when the latest successful scheduled run covers the
   current default-branch SHA and is less than seven days old; manual dispatches

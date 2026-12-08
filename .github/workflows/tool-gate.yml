@@ -50,6 +50,19 @@ on:
         description: golangci-lint release installed when no CI image is used.
         type: string
         default: v2.13.2
+      go-private-modules:
+        description: >-
+          GOPRIVATE pattern of private Go modules the tool imports, for example
+          `github.com/owner/module`. Runner mode only. They are fetched over
+          SSH with the go-private-ssh-key secret, a read-only deploy key.
+        type: string
+        default: ""
+    secrets:
+      go-private-ssh-key:
+        description: >-
+          Private half of a read-only deploy key for the go-private-modules
+          repository. Required when go-private-modules is set.
+        required: false
     outputs:
       lane-result:
         description: >-
@@ -230,6 +243,37 @@ jobs:
           install-only: true
           skip-cache: true
 
+      - name: Configure private Go modules
+        if: ${{ inputs.ci-image-dir == '' && inputs.go-private-modules != '' }}
+        env:
+          GO_PRIVATE: ${{ inputs.go-private-modules }}
+          SSH_KEY: ${{ secrets.go-private-ssh-key }}
+        run: |
+          set -euo pipefail
+          # Not line-based: a multi-line value must not inject into GITHUB_ENV.
+          [[ "$GO_PRIVATE" =~ ^[A-Za-z0-9._/*,-]+$ ]] ||
+            { echo "go-private-modules must be a GOPRIVATE pattern" >&2; exit 1; }
+          [ -n "$SSH_KEY" ] ||
+            { echo "go-private-modules is set but the go-private-ssh-key secret is empty" >&2; exit 1; }
+          dir="$RUNNER_TEMP/go-private-ssh"
+          install -d -m 700 "$dir"
+          (umask 077 && printf '%s\n' "$SSH_KEY" >"$dir/key")
+          # Pinned from https://api.github.com/meta, so no host key is trusted on first use.
+          printf '%s\n' 'github.com ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIOMqqnkVzrm0SdG6UOoqKLsabgH5C9okWi0dh2l9GKJl' >"$dir/known_hosts"
+          {
+            echo "GOPRIVATE=$GO_PRIVATE"
+            echo "GIT_SSH_COMMAND=ssh -i $dir/key -o IdentitiesOnly=yes -o UserKnownHostsFile=$dir/known_hosts -o StrictHostKeyChecking=yes"
+            echo "GIT_CONFIG_COUNT=1"
+            echo "GIT_CONFIG_KEY_0=url.ssh://git@github.com/.insteadOf"
+            echo "GIT_CONFIG_VALUE_0=https://github.com/"
+          } >>"$GITHUB_ENV"
+
+      - name: Refuse private Go modules in image mode
+        if: ${{ inputs.ci-image-dir != '' && inputs.go-private-modules != '' }}
+        run: |
+          echo "go-private-modules is supported in runner mode only" >&2
+          exit 1
+
       - name: Install APT packages
         if: ${{ inputs.ci-image-dir == '' && inputs.apt-packages != '' }}
         env:
@@ -248,6 +292,10 @@ jobs:
           CI_EXPECTED_SHA: ${{ steps.candidate.outputs.sha }}
           CI_BASE_SHA: ${{ github.event.pull_request.base.sha }}
         run: ./bin/ci gate "$CI_EXPECTED_SHA"
+
+      - name: Remove the private-module deploy key
+        if: ${{ always() && inputs.ci-image-dir == '' && inputs.go-private-modules != '' }}
+        run: rm -rf -- "$RUNNER_TEMP/go-private-ssh"
 
       # Image mode: the reviewed image built from the base branch's directory.
       - name: Resolve the trusted image context
