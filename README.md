@@ -346,7 +346,7 @@ aggregate, and only when branch protection does not require the prefixed
 | `apt-packages` | empty | Space-separated Ubuntu APT packages installed before runner-mode `./bin/ci`; ignored with `ci-image-dir` |
 | `ci-image-dir` | empty | Directory with the Dockerfile of an execution image, for example `ci` |
 | `golangci-lint-version` | `v2.13.2` | Installed when no image is used |
-| `go-private-modules` | empty | `GOPRIVATE` pattern of private modules the tool imports, fetched over SSH with the `go-private-ssh-key` secret (a read-only deploy key on that repository); runner mode only |
+| `go-private-modules` | empty | `GOPRIVATE` pattern of private modules the tool imports, fetched over SSH with the `go-private-ssh-key` secret (a read-only deploy key on that repository); runner mode only. The caller passes the secret explicitly (`secrets: go-private-ssh-key: ${{ secrets.NAME }}`), so fork pull requests fail closed; use a read-only key and trusted runners |
 | `govulncheck-version` | `v1.7.0` | Nightly only, pinned for Go 1.25.x when no image is used; checked against the selected Go toolchain |
 
 `ci/govulncheck-version` is the single image pin; the toolkit gate checks that

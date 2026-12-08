@@ -15,7 +15,9 @@ for workflow in .github/workflows/tool-gate.yml .github/workflows/tool-nightly.y
     "inputs.ci-image-dir == '' && inputs.go-private-modules != ''" \
     "inputs.ci-image-dir != '' && inputs.go-private-modules != ''" \
     'StrictHostKeyChecking=yes' \
-    'GIT_CONFIG_VALUE_0=https://github.com/'; do
+    'GIT_CONFIG_VALUE_0=https://github.com/' \
+    '[[ "$GO_PRIVATE" =~ ^[A-Za-z0-9._/*,-]+$ ]]' \
+    'rm -rf -- "$RUNNER_TEMP/go-private-ssh"'; do
     grep -Fq -- "$want" "$file" || {
       printf '%s is missing the private-module contract line: %s\n' "$workflow" "$want" >&2
       exit 1
@@ -35,5 +37,13 @@ for workflow in .github/workflows/tool-gate.yml .github/workflows/tool-nightly.y
     exit 1
   }
 done
+
+# The pattern check must refuse a value that smuggles another line into GITHUB_ENV.
+valid() { [[ "$1" =~ ^[A-Za-z0-9._/*,-]+$ ]]; }
+valid 'github.com/owner/module' || { echo 'pattern check refuses a valid pattern' >&2; exit 1; }
+if valid $'github.com/x\nLD_PRELOAD=/tmp/x'; then
+  echo 'pattern check accepts a multi-line value' >&2
+  exit 1
+fi
 
 printf 'go-private-modules workflow contract passed\n'
