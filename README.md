@@ -362,10 +362,6 @@ Namespace runners it is pulled from the workspace registry and built only on a
 miss, and a push to the default branch publishes it. toolkit's own gate and
 nightly call these workflows by local path, with `ci-image-dir: ci`.
 
-`bin/ci gate <sha>` writes an optional local readiness receipt unless `CI=true`
-or `CI_SKIP_LOCAL_RECEIPT=true`, so a wrapper that writes its own receipt can
-call it.
-
 ## Stability
 
 toolkit is pre-1.0. Minor versions may break the API. Pin a tag
