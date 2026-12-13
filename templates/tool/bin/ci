@@ -17,10 +17,8 @@
 # Usage: bin/ci preflight|gate|nightly [expected-sha]
 #        bin/ci quick [base-ref]   (default origin/main)
 # An expected SHA (argument or CI_EXPECTED_SHA) is asserted, with a clean
-# tracked tree, before and after the lanes. A local gate or nightly run with
-# an expected SHA also writes an optional readiness receipt under
-# ${XDG_STATE_HOME:-~/.local/state}/ci-receipts; CI=true or
-# CI_SKIP_LOCAL_RECEIPT=true skips it. Nothing else reads personal state.
+# tracked tree, before and after the lanes. The hosted exact-head check is
+# the merge decision; nothing here reads or writes personal state.
 set -euo pipefail
 
 cd "$(dirname "$0")/.."
@@ -38,32 +36,6 @@ assert_candidate() {
   [ -z "$(git status --porcelain --untracked-files=no)" ] || { echo "tracked files are modified" >&2; exit 1; }
 }
 
-write_local_receipt() {
-  [ -n "$expected_sha" ] && [ "${CI:-}" != true ] && [ "${GITHUB_ACTIONS:-}" != true ] &&
-    [ "${CI_SKIP_LOCAL_RECEIPT:-}" != true ] || return 0
-  local remote owner repo branch dir receipt
-  remote="$(git remote get-url origin 2>/dev/null)" || { log "no receipt: origin remote is unavailable"; return 0; }
-  remote="${remote%/}"
-  remote="${remote%.git}"
-  repo="$(printf '%s' "${remote##*/}" | tr '[:upper:]' '[:lower:]')"
-  owner="${remote%/*}"
-  owner="$(printf '%s' "${owner##*[:/]}" | tr '[:upper:]' '[:lower:]')"
-  branch="$(git branch --show-current)"
-  if ! printf '%s\n%s\n%s\n' "$owner" "$repo" "$branch" | grep -Eqv '^[A-Za-z0-9._/-]+$'; then
-    dir="${CI_RECEIPT_ROOT:-${XDG_STATE_HOME:-$HOME/.local/state}/ci-receipts}/$owner/$repo"
-    receipt="$dir/$expected_sha.json"
-    mkdir -p "$dir"
-    (
-      umask 077
-      printf '{\n  "schema_version": 1,\n  "repository": "%s/%s",\n  "sha": "%s",\n  "branch": "%s",\n  "command": "./bin/ci gate",\n  "gate_exit": 0,\n  "clean_tracked_tree": true,\n  "timestamp": "%s"\n}\n' \
-        "$owner" "$repo" "$expected_sha" "$branch" "$(date -u +%Y-%m-%dT%H:%M:%SZ)" >"$receipt.tmp.$$"
-    )
-    mv -f "$receipt.tmp.$$" "$receipt"
-    log "local gate receipt: $receipt"
-  else
-    log "no receipt: unsupported origin or branch name"
-  fi
-}
 
 lane_fmt() {
   log "lane fmt"
@@ -185,7 +157,6 @@ case "$profile" in
     lane_test
     lane_lint
     assert_candidate
-    write_local_receipt
     ;;
   nightly)
     assert_candidate
@@ -196,7 +167,6 @@ case "$profile" in
     lane_soak
     lane_vuln
     assert_candidate
-    write_local_receipt
     ;;
   *)
     echo "usage: bin/ci preflight|gate|nightly [expected-sha] | quick [base-ref]" >&2
