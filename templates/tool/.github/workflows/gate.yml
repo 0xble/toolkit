@@ -13,7 +13,7 @@ concurrency:
   cancel-in-progress: true
 jobs:
   gate:
-    uses: 0xble/toolkit/.github/workflows/tool-gate.yml@v0.1.1
+    uses: 0xble/toolkit/.github/workflows/tool-gate.yml@v0.1.20
 
   # Ordinary drafts: only the packages a change can affect (bin/ci quick).
   # Feedback only; qualification still needs the full reusable gate.
@@ -30,7 +30,7 @@ jobs:
           ref: ${{ github.event.pull_request.head.sha }}
           persist-credentials: false
           fetch-depth: 0
-      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: go.mod
       - name: Run bin/ci quick against the PR base
